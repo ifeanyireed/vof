@@ -32,7 +32,7 @@ function resolveMimeType(file: File | Blob): string {
   return EXT_TO_MIME[ext] || 'image/jpeg';
 }
 
-function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSecret: string } {
+function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSecret: string } | null {
   const url = process.env.CLOUDINARY_URL;
   if (url && url.startsWith('cloudinary://')) {
     try {
@@ -56,12 +56,8 @@ function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSec
     return { cloudName, apiKey, apiSecret };
   }
 
-  // Reliable production default credentials for Veronica Onyeneke Foundation
-  return {
-    cloudName: 'kmflnrxu',
-    apiKey: '471389829985299',
-    apiSecret: '73lW8nFAXx-fD3LU38sQ8GRmksc',
-  };
+  // No credentials found — caller must handle the null case
+  return null;
 }
 
 export async function POST(req: NextRequest) {
