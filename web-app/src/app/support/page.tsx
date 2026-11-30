@@ -249,7 +249,7 @@ export default function SupportPage() {
                 </p>
                 <p className="flex items-center gap-2">
                   <Mail className="w-3.5 h-3.5 text-[#558b1a]" />
-                  <a href="mailto:admin.rwanda@vonf.org" className="hover:text-[#558b1a]">admin.rwanda@vonf.org</a>
+                  <a href="mailto:rwanda.office@gmail.com" className="hover:text-[#558b1a]">rwanda.office@gmail.com</a>
                 </p>
                 <p className="flex items-center gap-2 text-gray-500 text-[11px]">
                   <Clock className="w-3.5 h-3.5 text-gray-400" />

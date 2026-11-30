@@ -171,7 +171,7 @@ export default function Footer({ onDonateClick, onPartnerClick }: FooterProps) {
                 </p>
                 <span className="block text-gray-300 text-[11px]">Kn82 Kiyovu Nyarurembo, Kigali, Rwanda</span>
                 <span className="block text-gray-400 text-[11px] pt-0.5">
-                  <a href="tel:+250793156562" className="hover:text-white">+250 793 156 562</a> • <a href="mailto:admin.rwanda@vonf.org" className="hover:text-white">admin.rwanda@vonf.org</a>
+                  <a href="tel:+250793156562" className="hover:text-white">+250 793 156 562</a> • <a href="mailto:rwanda.office@gmail.com" className="hover:text-white">rwanda.office@gmail.com</a>
                 </span>
               </div>
             </div>

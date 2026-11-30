@@ -230,6 +230,24 @@ const leadershipTeam: TeamMember[] = [
       "Initiator & Project Lead, 'Clean Water Brighter Future 2025'",
       "Directs digital communications, multimedia storytelling, and public relations"
     ]
+  },
+  {
+    name: "Adeshina Arinola Opeyemi",
+    role: "Assistant Administrator & Media Lead",
+    location: "Owerri, Imo State, Nigeria",
+    image: "https://res.cloudinary.com/kmflnrxu/image/upload/v1796046043/vof_team/hnen1zepwhbnkfusxzoq.jpg",
+    bio: [
+      "Adeshina Arinola Opeyemi is a Computer Science graduate with a Bachelor of Science (BSc) degree, currently serving as an NYSC Youth Corps member with the Veronica Onyeneke Foundation. She is an emerging professional with interests in technology, administration, digital communications, leadership, and humanitarian development.",
+      "With an academic foundation in Computer Science, she has a keen interest in cybersecurity, software development, and data analysis. Beyond her academic and professional interests, she is passionate about personal development, community service, effective communication, and continuous learning.",
+      "She values integrity, creativity, teamwork, and professionalism, and believes in the importance of using knowledge, skills, and available opportunities to make meaningful contributions to society. She aspires to build a career that combines technological innovation, professional leadership, and purposeful service, while creating positive impact wherever she finds herself."
+    ],
+    highlights: [
+      "Assistant Administrator, Veronica Onyeneke Foundation",
+      "Media Lead — managing social media communications and creating awareness about VOF programmes",
+      "Contributes to programme coordination and humanitarian outreach activities",
+      "Supports planning and execution of community development initiatives and organisational activities",
+      "BSc Computer Science graduate with interests in cybersecurity, software development, and data analysis"
+    ]
   }
 ];
 
@@ -1041,7 +1059,7 @@ export default function AboutPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <IconMail className="w-4 h-4 text-[#558b1a] flex-shrink-0" />
-                  <span>admin.rwanda@vonf.org</span>
+                  <span>rwanda.office@gmail.com</span>
                 </div>
               </div>
             </div>

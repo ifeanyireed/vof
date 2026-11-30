@@ -157,7 +157,7 @@ If you or someone you know needs confidential care and assistance, please contac
     return `🇷🇼 **VOF Rwanda Outreach:**
 In Kigali and surrounding rural sectors, VOF operates community partnerships supporting vulnerable school children with uniforms and classroom supplies, while also assisting vulnerable young mothers with essential maternal care. 
 
-For direct Rwanda inquiries, you can reach our Kigali coordination team at **+250 789 066 186** or **contact@vonf.org**.`;
+For direct Rwanda inquiries, you can reach our Kigali coordination team at **+250 789 066 186** or **rwanda.office@gmail.com**.`;
   }
 
   // 7. Volunteer & Getting Involved

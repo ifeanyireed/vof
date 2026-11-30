@@ -25,7 +25,7 @@ func NewNotifierService(
 	adminEmail, smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom string,
 ) *NotifierService {
 	if adminEmail == "" {
-		adminEmail = "admin@vonf.org"
+		adminEmail = "office.nigeria@vonf.org"
 	}
 	if smtpPort == "" {
 		smtpPort = "587"

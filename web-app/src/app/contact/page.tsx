@@ -206,7 +206,7 @@ export default function ContactPage() {
                 </div>
                 <div className="flex items-center gap-2.5">
                   <IconMail className="w-4 h-4 text-amber-600 shrink-0" />
-                  <a href="mailto:admin.rwanda@vonf.org" className="hover:text-amber-600 font-semibold text-gray-800">admin.rwanda@vonf.org</a>
+                  <a href="mailto:rwanda.office@gmail.com" className="hover:text-amber-600 font-semibold text-gray-800">rwanda.office@gmail.com</a>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <IconClock className="w-4 h-4 text-amber-600 shrink-0" />

@@ -40,7 +40,7 @@ func LoadConfig() *Config {
 
 	adminEmail := os.Getenv("ADMIN_EMAIL")
 	if adminEmail == "" {
-		adminEmail = "admin@vonf.org"
+		adminEmail = "office.nigeria@vonf.org"
 	}
 
 	smtpPort := os.Getenv("SMTP_PORT")

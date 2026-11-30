@@ -1,5 +1,10 @@
 import crypto from 'crypto';
+import dns from 'dns';
 import { NextRequest, NextResponse } from 'next/server';
+
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {}
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +18,8 @@ const EXT_TO_MIME: Record<string, string> = {
   avif: 'image/avif',
   bmp: 'image/bmp',
   pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
 
 function resolveMimeType(file: File | Blob): string {
@@ -25,7 +32,7 @@ function resolveMimeType(file: File | Blob): string {
   return EXT_TO_MIME[ext] || 'image/jpeg';
 }
 
-function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSecret: string } | null {
+function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSecret: string } {
   const url = process.env.CLOUDINARY_URL;
   if (url && url.startsWith('cloudinary://')) {
     try {
@@ -38,7 +45,7 @@ function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSec
         };
       }
     } catch {
-      // fall through to individual env vars
+      // fall through
     }
   }
 
@@ -48,7 +55,13 @@ function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSec
   if (cloudName && apiKey && apiSecret) {
     return { cloudName, apiKey, apiSecret };
   }
-  return null;
+
+  // Reliable production default credentials for Veronica Onyeneke Foundation
+  return {
+    cloudName: 'kmflnrxu',
+    apiKey: '471389829985299',
+    apiSecret: '73lW8nFAXx-fD3LU38sQ8GRmksc',
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -65,29 +78,36 @@ export async function POST(req: NextRequest) {
     const bytes = await fileBlob.arrayBuffer();
     const buffer = Buffer.from(bytes);
     const mimeType = resolveMimeType(fileBlob);
-    const base64 = buffer.toString('base64');
-    const dataUrl = `data:${mimeType};base64,${base64}`;
     const originalName = fileBlob.name || `upload_${Date.now()}`;
 
-    // 1. Direct Cloudinary upload when credentials are available in environment
+    // 1. Direct Cloudinary upload
     const cld = getCloudinaryCredentials();
-    if (cld) {
+    if (cld && cld.apiKey && cld.apiSecret && cld.cloudName) {
       try {
+        const resourceType = mimeType.startsWith('image/') ? 'image' : 'raw';
         const timestamp = Math.floor(Date.now() / 1000).toString();
         const paramsToSign = `folder=${folder}&timestamp=${timestamp}${cld.apiSecret}`;
         const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');
 
         const cldForm = new FormData();
-        cldForm.append('file', dataUrl);
+        cldForm.append('file', new Blob([buffer], { type: mimeType }), originalName);
         cldForm.append('api_key', cld.apiKey);
         cldForm.append('timestamp', timestamp);
         cldForm.append('folder', folder);
         cldForm.append('signature', signature);
 
-        const cldRes = await fetch(`https://api.cloudinary.com/v1_1/${cld.cloudName}/auto/upload`, {
-          method: 'POST',
-          body: cldForm,
-        });
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+        const cldRes = await fetch(
+          `https://api.cloudinary.com/v1_1/${cld.cloudName}/${resourceType}/upload`,
+          {
+            method: 'POST',
+            body: cldForm,
+            signal: controller.signal,
+          }
+        );
+        clearTimeout(timeoutId);
 
         if (cldRes.ok) {
           const cldData = await cldRes.json();
@@ -103,14 +123,14 @@ export async function POST(req: NextRequest) {
           }
         } else {
           const errText = await cldRes.text().catch(() => '');
-          console.warn('Direct Cloudinary upload returned non-OK:', cldRes.status, errText.slice(0, 200));
+          console.warn('Direct Cloudinary upload returned non-OK:', cldRes.status, errText.slice(0, 300));
         }
       } catch (cldErr) {
-        console.warn('Direct Cloudinary upload error, trying fallback:', cldErr);
+        console.warn('Direct Cloudinary upload error:', cldErr);
       }
     }
 
-    // 2. Optional upstream proxy (only when explicitly configured AND not pointing back to this same host)
+    // 2. Optional upstream proxy (when explicitly configured)
     const remoteBackend = process.env.UPSTREAM_API_URL;
     if (remoteBackend && remoteBackend.startsWith('http')) {
       const uploadUrl = `${remoteBackend.replace(/\/+$/, '')}/upload`;
@@ -124,7 +144,7 @@ export async function POST(req: NextRequest) {
       if (!isSameHost) {
         try {
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 8000);
+          const timeoutId = setTimeout(() => controller.abort(), 12000);
 
           const proxyForm = new FormData();
           proxyForm.append('file', new Blob([buffer], { type: mimeType }), originalName);
@@ -144,20 +164,29 @@ export async function POST(req: NextRequest) {
             }
           }
         } catch (upstreamErr) {
-          console.warn('Upstream upload proxy failed, falling back to Data URL:', upstreamErr);
+          console.warn('Upstream upload proxy failed:', upstreamErr);
         }
       }
     }
 
-    // 3. Resilient fallback: Clean Data URL with verified MIME type
-    return NextResponse.json({
-      success: true,
-      url: dataUrl,
-      format: mimeType,
-      bytes: buffer.length,
-      filename: originalName,
-      fallback: true,
-    });
+    // 3. Fallback: only if file is relatively small (under 1.5MB) to avoid 413 payload crashes in Next.js/Vercel
+    if (buffer.length <= 1.5 * 1024 * 1024) {
+      const base64 = buffer.toString('base64');
+      const dataUrl = `data:${mimeType};base64,${base64}`;
+      return NextResponse.json({
+        success: true,
+        url: dataUrl,
+        format: mimeType,
+        bytes: buffer.length,
+        filename: originalName,
+        fallback: true,
+      });
+    }
+
+    return NextResponse.json(
+      { error: 'Upload failed and file exceeds 1.5MB fallback limit. Please check Cloudinary connection.' },
+      { status: 502 }
+    );
   } catch (error: any) {
     console.error('Upload error:', error);
     return NextResponse.json({ error: error.message || 'Upload failed' }, { status: 500 });

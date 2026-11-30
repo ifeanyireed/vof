@@ -12,7 +12,7 @@ export interface FormNotificationPayload {
   submittedAt?: string;
 }
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@vonf.org';
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'office.nigeria@vonf.org';
 
 function getAdminUrlForForm(formType: string): string {
   const base = process.env.NEXT_PUBLIC_SITE_URL || 'https://vonf.org';
@@ -187,7 +187,7 @@ export async function sendFormCompletedNotification(payload: FormNotificationPay
   adminEmail: string;
   error?: string;
 }> {
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@vonf.org';
+  const adminEmail = process.env.ADMIN_EMAIL || 'office.nigeria@vonf.org';
   const subject = `[VOF Notification] New ${payload.formTitle} - ${payload.submitterName}`;
   const html = buildHtmlTemplate(payload);
   const text = buildPlainText(payload);
