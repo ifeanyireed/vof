@@ -128,7 +128,7 @@ export async function POST(req: NextRequest) {
 
     // Dispatch notification to ADMIN_EMAIL
     const submitterDisplayName = anonymous ? `${saved.donorName} (Anonymous)` : saved.donorName;
-    sendFormCompletedNotification({
+    await sendFormCompletedNotification({
       formType: 'donation',
       formTitle: 'Direct Giving & Donation',
       submitterName: submitterDisplayName,

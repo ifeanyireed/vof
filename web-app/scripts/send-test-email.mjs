@@ -39,9 +39,9 @@ function loadEnv() {
 const env = loadEnv();
 
 const toEmail = process.argv[2] || process.env.TEST_EMAIL_RECIPIENT || 'ifeanyireed@gmail.com';
-const smtpHost = process.env.SMTP_HOST || env.SMTP_HOST || 'smtp.hostinger.com';
-const smtpPort = parseInt(process.env.SMTP_PORT || env.SMTP_PORT || '465', 10);
-const smtpUser = process.env.SMTP_USER || env.SMTP_USER || 'admin@vonf.org';
+const smtpHost = process.env.SMTP_HOST || env.SMTP_HOST || 'smtp.gmail.com';
+const smtpPort = parseInt(process.env.SMTP_PORT || env.SMTP_PORT || '587', 10);
+const smtpUser = process.env.SMTP_USER || env.SMTP_USER || 'office.nigeria@vonf.org';
 const smtpPass = process.env.SMTP_PASS || env.SMTP_PASS || '';
 const smtpFrom = process.env.SMTP_FROM || env.SMTP_FROM || `"Veronica Onyeneke Foundation" <${smtpUser}>`;
 
@@ -137,7 +137,7 @@ Veronica Onyeneke Foundation Secretariat`,
     console.error('\n❌ Failed to dispatch test email:');
     if (error.code === 'EAUTH') {
       console.error('   Authentication Error (535): The SMTP server rejected the username/password combination.');
-      console.error('   Please check that the password in .env.local matches the current password for this mailbox in Hostinger hPanel.');
+      console.error('   Please check that SMTP_PASS in .env.local is a valid 16-character Google App Password for SMTP_USER.');
     } else {
       console.error(`   ${error.message || error}`);
     }

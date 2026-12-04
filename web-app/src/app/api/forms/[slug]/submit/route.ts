@@ -114,8 +114,8 @@ export async function POST(req: NextRequest, { params }: Props) {
     try {
       const notifyEmails = form.settings?.notifyEmails;
       if (Array.isArray(notifyEmails) && notifyEmails.length > 0) {
-        // Send notification async
-        sendFormCompletedNotification({
+        // Send notification before returning response (prevents serverless early termination)
+        await sendFormCompletedNotification({
           formType: 'support',
           formTitle: form.title,
           submitterName: respondentName || 'Anonymous Respondent',

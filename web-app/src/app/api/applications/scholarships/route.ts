@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
     const saved = rows[0];
 
     // Dispatch notification to ADMIN_EMAIL
-    sendFormCompletedNotification({
+    await sendFormCompletedNotification({
       formType: 'scholarship',
       formTitle: 'Academic Scholarship Application',
       submitterName: saved.applicantName,

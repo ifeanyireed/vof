@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
     const saved = rows[0];
 
     // Dispatch notification to ADMIN_EMAIL
-    sendFormCompletedNotification({
+    await sendFormCompletedNotification({
       formType: 'partner',
       formTitle: 'Strategic Partner Inquiry',
       submitterName: saved.contactPerson,
