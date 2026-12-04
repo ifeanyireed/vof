@@ -851,7 +851,7 @@ export default function FormBuilderModal({
                     type="text"
                     value={notifyEmails}
                     onChange={(e) => setNotifyEmails(e.target.value)}
-                    placeholder="info@vonf.org, admin@vonf.org"
+                    placeholder="info@vonf.org, office.nigeria@vonf.org"
                     className="w-full px-3 py-2.5 rounded-xl border border-gray-300 text-xs focus:outline-none focus:border-[#558b1a]"
                   />
                   <p className="text-[11px] text-gray-400 mt-1">
