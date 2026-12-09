@@ -140,6 +140,12 @@ export default function AdminModals() {
     setLightboxPhotoIdx(0);
   }, [previewingMedia]);
 
+  useEffect(() => {
+    if (isOutreachModalOpen) {
+      setOutreachModalTab('details');
+    }
+  }, [isOutreachModalOpen]);
+
   return (
     <>
       {/* ============================================================ */}
@@ -1372,7 +1378,7 @@ export default function AdminModals() {
                 <div className="flex gap-2.5 items-center">
                   <input
                     type="text"
-                    required
+                    required={!mediaFormData.photos || mediaFormData.photos.length === 0}
                     value={mediaFormData.mediaUrl}
                     onChange={(e) => setMediaFormData({ ...mediaFormData, mediaUrl: e.target.value })}
                     placeholder="https://... or upload local file"
@@ -1400,11 +1406,15 @@ export default function AdminModals() {
                         <button
                           type="button"
                           onClick={() => {
-                            const newBatch = mediaFormData.photos?.filter((_, i) => i !== idx);
-                            if (newBatch && newBatch.length === 0) {
+                            const newBatch = mediaFormData.photos?.filter((_, i) => i !== idx) || [];
+                            if (newBatch.length === 0) {
                               setMediaFormData({ ...mediaFormData, photos: undefined, mediaUrl: '' });
                             } else {
-                              setMediaFormData({ ...mediaFormData, photos: newBatch });
+                              const nextMediaUrl =
+                                mediaFormData.mediaUrl === item.url || idx === 0
+                                  ? newBatch[0].url
+                                  : mediaFormData.mediaUrl;
+                              setMediaFormData({ ...mediaFormData, photos: newBatch, mediaUrl: nextMediaUrl });
                             }
                           }}
                           className="absolute top-2 right-2 p-1 bg-red-100 text-red-600 rounded-lg hover:bg-red-200 transition"
@@ -1429,7 +1439,7 @@ export default function AdminModals() {
                               value={item.title}
                               onChange={(e) => {
                                 const newBatch = [...mediaFormData.photos!];
-                                newBatch[idx].title = e.target.value;
+                                newBatch[idx] = { ...newBatch[idx], title: e.target.value };
                                 setMediaFormData({ ...mediaFormData, photos: newBatch });
                               }}
                               placeholder="Image Title"
@@ -1440,7 +1450,7 @@ export default function AdminModals() {
                               value={item.caption || ''}
                               onChange={(e) => {
                                 const newBatch = [...mediaFormData.photos!];
-                                newBatch[idx].caption = e.target.value;
+                                newBatch[idx] = { ...newBatch[idx], caption: e.target.value };
                                 setMediaFormData({ ...mediaFormData, photos: newBatch });
                               }}
                               placeholder="Add a caption..."

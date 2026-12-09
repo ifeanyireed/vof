@@ -68,7 +68,7 @@ export default function GalleryPage() {
   const [dynamicMedia, setDynamicMedia] = useState<GalleryMediaItem[]>([]);
 
   useEffect(() => {
-    api.getGalleryMedia()
+    api.getGalleryMedia(undefined, undefined, undefined, undefined, "published")
       .then((items) => {
         if (items && items.length > 0) {
           setDynamicMedia(items);
@@ -112,6 +112,7 @@ export default function GalleryPage() {
         : [{ url: media.mediaUrl, caption: media.caption, title: media.title }];
 
       mediaPhotos.forEach((photo, pIdx) => {
+        if (!photo.url) return;
         if (existingBase) {
           const alreadyExists = existingBase.photos.some((p) => p.url === photo.url);
           if (!alreadyExists) {
@@ -159,6 +160,8 @@ export default function GalleryPage() {
               alb.photoCount = alb.photos.length;
               if (alb.photos.length >= 3) {
                 alb.coverImages = [alb.photos[0].url, alb.photos[1].url, alb.photos[2].url];
+              } else if (alb.photos.length === 2) {
+                alb.coverImages = [alb.photos[0].url, alb.photos[1].url, alb.photos[0].url];
               }
             }
           }

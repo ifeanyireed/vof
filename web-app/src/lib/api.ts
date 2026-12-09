@@ -698,12 +698,13 @@ export const api = {
   },
 
   // Gallery Media Management
-  async getGalleryMedia(category?: string, year?: string, region?: string, search?: string): Promise<GalleryMediaItem[]> {
+  async getGalleryMedia(category?: string, year?: string, region?: string, search?: string, status?: string): Promise<GalleryMediaItem[]> {
     const params = new URLSearchParams();
     if (category && category !== 'All') params.append('category', category);
     if (year && year !== 'All') params.append('year', year);
     if (region && region !== 'All') params.append('region', region);
     if (search) params.append('search', search);
+    if (status && status !== 'All') params.append('status', status);
     const query = params.toString() ? `?${params.toString()}` : '';
 
     if (typeof window !== 'undefined') {
@@ -728,65 +729,55 @@ export const api = {
   },
   async createGalleryMedia(data: Omit<GalleryMediaItem, 'id' | 'createdAt' | 'updatedAt'>): Promise<GalleryMediaItem> {
     if (typeof window !== 'undefined') {
-      try {
-        const res = await fetch('/api/gallery', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(data),
-        });
-        if (res.ok) return await res.json();
-      } catch {}
-    }
-
-    try {
-      return await apiFetch<GalleryMediaItem>('/gallery', {
-        method: 'POST',
-        body: JSON.stringify(data),
-      });
-    } catch {
-      const baseUrl = typeof window === 'undefined' ? (process.env.NEXTAUTH_URL || 'http://localhost:3000') : '';
-      const res = await fetch(`${baseUrl}/api/gallery`, {
+      const res = await fetch('/api/gallery', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Failed to create media asset (${res.status})`);
+        const rawText = await res.text().catch(() => '');
+        let message = `Failed to create media asset (${res.status})`;
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed?.error) message = parsed.error;
+        } catch {
+          if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
+        }
+        throw new Error(message);
       }
       return await res.json();
     }
+
+    return await apiFetch<GalleryMediaItem>('/gallery', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
   async updateGalleryMedia(id: number | string, data: Partial<GalleryMediaItem>): Promise<GalleryMediaItem> {
     if (typeof window !== 'undefined') {
-      try {
-        const res = await fetch(`/api/gallery/${id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(data),
-        });
-        if (res.ok) return await res.json();
-      } catch {}
-    }
-
-    try {
-      return await apiFetch<GalleryMediaItem>(`/gallery/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(data),
-      });
-    } catch {
-      const baseUrl = typeof window === 'undefined' ? (process.env.NEXTAUTH_URL || 'http://localhost:3000') : '';
-      const res = await fetch(`${baseUrl}/api/gallery/${id}`, {
+      const res = await fetch(`/api/gallery/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Failed to update media asset (${res.status})`);
+        const rawText = await res.text().catch(() => '');
+        let message = `Failed to update media asset (${res.status})`;
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed?.error) message = parsed.error;
+        } catch {
+          if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
+        }
+        throw new Error(message);
       }
       return await res.json();
     }
+
+    return await apiFetch<GalleryMediaItem>(`/gallery/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
   },
   async deleteGalleryMedia(id: number | string, albumTitle?: string): Promise<any> {
     const qs = new URLSearchParams();
@@ -879,8 +870,15 @@ export const api = {
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to create outreach report');
+      const rawText = await res.text().catch(() => '');
+      let message = `Failed to create outreach report (${res.status})`;
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed?.error) message = parsed.error;
+      } catch {
+        if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
+      }
+      throw new Error(message);
     }
     return await res.json();
   },
@@ -892,8 +890,15 @@ export const api = {
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to update outreach report');
+      const rawText = await res.text().catch(() => '');
+      let message = `Failed to update outreach report (${res.status})`;
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed?.error) message = parsed.error;
+      } catch {
+        if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
+      }
+      throw new Error(message);
     }
     return await res.json();
   },
@@ -1108,62 +1113,104 @@ export const api = {
     return data.setting;
   },
 
-  // Resilient File Upload (Cloudinary via Next.js proxy with client compression & Data URL fallback)
+  // Resilient File Upload (Cloudinary via Next.js proxy with client compression & safe Data URL fallback)
   async uploadFile(file: File, folder: string = 'vof_uploads'): Promise<string> {
     let uploadCandidate: File = file;
 
-    // Compress large raster images client-side (> 1.8MB) so they stay well under serverless body limits
+    const compressImage = (sourceFile: File, maxDim: number, quality: number): Promise<File> =>
+      new Promise<File>((resolve) => {
+        const img = new window.Image();
+        const objectUrl = URL.createObjectURL(sourceFile);
+        img.onload = () => {
+          URL.revokeObjectURL(objectUrl);
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(sourceFile);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          const preserveAlpha = sourceFile.type === 'image/png' || sourceFile.type === 'image/webp';
+          const targetMime = preserveAlpha ? 'image/webp' : 'image/jpeg';
+          const targetExt = preserveAlpha ? '.webp' : '.jpg';
+          canvas.toBlob(
+            (blob) => {
+              if (!blob || blob.size >= sourceFile.size) {
+                resolve(sourceFile);
+                return;
+              }
+              const cleanName = sourceFile.name.replace(/\.[^/.]+$/, '') + targetExt;
+              resolve(new File([blob], cleanName, { type: blob.type || targetMime }));
+            },
+            targetMime,
+            quality
+          );
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          resolve(sourceFile);
+        };
+        img.src = objectUrl;
+      });
+
+    // Auto-compress raster images (> 200KB) client-side so uploads are fast and stay under serverless body limits
     if (
       typeof window !== 'undefined' &&
       file.type &&
       file.type.startsWith('image/') &&
       file.type !== 'image/svg+xml' &&
       file.type !== 'image/gif' &&
-      file.size > 1.8 * 1024 * 1024
+      file.size > 200 * 1024
     ) {
       try {
-        uploadCandidate = await new Promise<File>((resolve) => {
-          const img = new window.Image();
-          const objectUrl = URL.createObjectURL(file);
-          img.onload = () => {
-            URL.revokeObjectURL(objectUrl);
-            const maxDim = 1800;
-            let { width, height } = img;
-            if (width > maxDim || height > maxDim) {
-              const ratio = Math.min(maxDim / width, maxDim / height);
-              width = Math.round(width * ratio);
-              height = Math.round(height * ratio);
-            }
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              resolve(file);
-              return;
-            }
-            ctx.drawImage(img, 0, 0, width, height);
-            canvas.toBlob(
-              (blob) => {
-                if (!blob || blob.size >= file.size) {
-                  resolve(file);
-                  return;
-                }
-                const cleanName = file.name.replace(/\.[^/.]+$/, '') + '.jpg';
-                resolve(new File([blob], cleanName, { type: 'image/jpeg' }));
-              },
-              'image/jpeg',
-              0.84
-            );
-          };
-          img.onerror = () => {
-            URL.revokeObjectURL(objectUrl);
-            resolve(file);
-          };
-          img.src = objectUrl;
-        });
+        uploadCandidate = await compressImage(file, 1800, 0.82);
+        if (uploadCandidate.size > 2.5 * 1024 * 1024) {
+          uploadCandidate = await compressImage(uploadCandidate, 1400, 0.72);
+        }
+        if (uploadCandidate.size > 3.8 * 1024 * 1024) {
+          uploadCandidate = await compressImage(uploadCandidate, 1200, 0.62);
+        }
       } catch {
         uploadCandidate = file;
+      }
+    }
+
+    // 1. Try direct-to-Cloudinary signed upload (bypasses serverless 4.5MB body limit for PDFs/large files)
+    if (typeof window !== 'undefined') {
+      try {
+        const signRes = await fetch(`/api/upload?folder=${encodeURIComponent(folder)}`);
+        if (signRes.ok) {
+          const signData = await signRes.json();
+          if (signData?.configured && signData.cloudName && signData.apiKey && signData.signature) {
+            const isImage = (uploadCandidate.type || '').startsWith('image/');
+            const resourceType = isImage ? 'image' : 'raw';
+            const cldForm = new FormData();
+            cldForm.append('file', uploadCandidate);
+            cldForm.append('api_key', signData.apiKey);
+            cldForm.append('timestamp', String(signData.timestamp));
+            cldForm.append('folder', signData.folder || folder);
+            cldForm.append('signature', signData.signature);
+
+            const cldRes = await fetch(
+              `https://api.cloudinary.com/v1_1/${signData.cloudName}/${resourceType}/upload`,
+              { method: 'POST', body: cldForm }
+            );
+            if (cldRes.ok) {
+              const cldData = await cldRes.json();
+              if (cldData?.secure_url) return cldData.secure_url;
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Direct Cloudinary upload failed, falling back to /api/upload:', e);
       }
     }
 
@@ -1171,7 +1218,8 @@ export const api = {
     formData.append('file', uploadCandidate);
     formData.append('folder', folder);
 
-    // 1. Try Next.js upload route /api/upload
+    // 2. Fallback to Next.js upload route /api/upload
+    let serverError: string | null = null;
     try {
       const res = await fetch('/api/upload', {
         method: 'POST',
@@ -1180,12 +1228,34 @@ export const api = {
       if (res.ok) {
         const data = await res.json();
         if (data.url && !String(data.url).startsWith('blob:')) return data.url;
+      } else {
+        const rawText = await res.text().catch(() => '');
+        serverError = `Upload failed (${res.status})`;
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed?.error) serverError = parsed.error;
+        } catch {
+          if (res.status === 413) {
+            serverError = 'File exceeds the 4.5MB upload limit. Please compress or use a smaller file.';
+          } else if (rawText) {
+            serverError = `${serverError}: ${rawText.slice(0, 160)}`;
+          }
+        }
       }
-    } catch (e) {
-      console.warn('Next.js /api/upload failed, falling back to Data URL:', e);
+    } catch (e: any) {
+      console.warn('Next.js /api/upload network error:', e);
     }
 
-    // 2. Fallback: Read as Data URL (never return an ephemeral blob: URL that breaks after reload)
+    // Only throw server rejections immediately instead of creating massive Data URLs that break form submission
+    if (serverError) {
+      throw new Error(serverError);
+    }
+
+    // 2. Fallback only for small files when /api/upload is unreachable
+    if (uploadCandidate.size > 900 * 1024) {
+      throw new Error('Upload service unreachable and file is too large for inline fallback.');
+    }
+
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => {

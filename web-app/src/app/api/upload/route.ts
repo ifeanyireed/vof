@@ -33,10 +33,10 @@ function resolveMimeType(file: File | Blob): string {
 }
 
 function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSecret: string } | null {
-  const url = process.env.CLOUDINARY_URL;
-  if (url && url.startsWith('cloudinary://')) {
+  const rawUrl = (process.env.CLOUDINARY_URL || '').trim().replace(/^["']|["']$/g, '');
+  if (rawUrl && rawUrl.startsWith('cloudinary://')) {
     try {
-      const parsed = new URL(url);
+      const parsed = new URL(rawUrl);
       if (parsed.username && parsed.password && parsed.hostname) {
         return {
           apiKey: decodeURIComponent(parsed.username),
@@ -49,15 +49,37 @@ function getCloudinaryCredentials(): { cloudName: string; apiKey: string; apiSec
     }
   }
 
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-  const apiKey = process.env.CLOUDINARY_API_KEY;
-  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim().replace(/^["']|["']$/g, '');
+  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim().replace(/^["']|["']$/g, '');
   if (cloudName && apiKey && apiSecret) {
     return { cloudName, apiKey, apiSecret };
   }
 
   // No credentials found — caller must handle the null case
   return null;
+}
+
+export async function GET(req: NextRequest) {
+  const cld = getCloudinaryCredentials();
+  if (!cld || !cld.apiKey || !cld.apiSecret || !cld.cloudName) {
+    return NextResponse.json({ configured: false }, { status: 200 });
+  }
+
+  const { searchParams } = new URL(req.url);
+  const folder = String(searchParams.get('folder') || 'vof_uploads').trim() || 'vof_uploads';
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const paramsToSign = `folder=${folder}&timestamp=${timestamp}${cld.apiSecret}`;
+  const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');
+
+  return NextResponse.json({
+    configured: true,
+    cloudName: cld.cloudName,
+    apiKey: cld.apiKey,
+    timestamp,
+    signature,
+    folder,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -77,6 +99,7 @@ export async function POST(req: NextRequest) {
     const originalName = fileBlob.name || `upload_${Date.now()}`;
 
     // 1. Direct Cloudinary upload
+    let cloudinaryError = '';
     const cld = getCloudinaryCredentials();
     if (cld && cld.apiKey && cld.apiSecret && cld.cloudName) {
       try {
@@ -119,11 +142,15 @@ export async function POST(req: NextRequest) {
           }
         } else {
           const errText = await cldRes.text().catch(() => '');
+          cloudinaryError = `Cloudinary ${cldRes.status}: ${errText.slice(0, 200)}`;
           console.warn('Direct Cloudinary upload returned non-OK:', cldRes.status, errText.slice(0, 300));
         }
-      } catch (cldErr) {
+      } catch (cldErr: any) {
+        cloudinaryError = cldErr?.message || 'Cloudinary request failed';
         console.warn('Direct Cloudinary upload error:', cldErr);
       }
+    } else {
+      cloudinaryError = 'Cloudinary credentials not configured';
     }
 
     // 2. Optional upstream proxy (when explicitly configured)
@@ -180,7 +207,9 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json(
-      { error: 'Upload failed and file exceeds 1.5MB fallback limit. Please check Cloudinary connection.' },
+      {
+        error: `Upload failed (${cloudinaryError || 'storage unavailable'}) and file exceeds 1.5MB fallback limit.`,
+      },
       { status: 502 }
     );
   } catch (error: any) {

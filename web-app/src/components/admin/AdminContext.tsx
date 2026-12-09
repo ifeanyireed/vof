@@ -1091,7 +1091,8 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
 
   const handleSaveMedia = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mediaFormData.title.trim() || !mediaFormData.mediaUrl.trim()) {
+    const effectiveMediaUrl = mediaFormData.mediaUrl.trim() || mediaFormData.photos?.[0]?.url || '';
+    if (!mediaFormData.title.trim() || !effectiveMediaUrl) {
       showNotification('error', 'Please provide a title and media URL/upload');
       return;
     }
@@ -1105,6 +1106,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       
       const payload = {
         ...mediaFormData,
+        mediaUrl: effectiveMediaUrl,
         year: calculatedYear,
       };
 
@@ -1164,43 +1166,66 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handleGalleryImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
+    const input = e.currentTarget;
+    if (!input.files || input.files.length === 0) return;
     try {
       setUploadingGalleryImage(true);
-      const files = Array.from(e.target.files);
-      const uploadPromises = files.map(file => api.uploadFile(file, 'vof_gallery').then(url => ({ url, name: file.name })));
-      const results = await Promise.all(uploadPromises);
-      
-      setMediaFormData((prev) => {
-        const newPhotos = results.map(r => ({
-          url: r.url,
-          name: r.name,
-          title: r.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
-          caption: ''
-        }));
-        
-        return {
-          ...prev,
-          mediaUrl: prev.mediaUrl || results[0].url,
-          title: prev.title || results[0].name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
-          photos: prev.photos && prev.photos.length > 0 ? [...prev.photos, ...newPhotos] : newPhotos,
-        };
+      const files = Array.from(input.files);
+      const settled = await Promise.allSettled(
+        files.map((file) => api.uploadFile(file, 'vof_gallery').then((url) => ({ url, name: file.name })))
+      );
+
+      const results: { url: string; name: string }[] = [];
+      const failures: string[] = [];
+      settled.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          results.push(res.value);
+        } else {
+          failures.push(`${files[idx].name}: ${res.reason?.message || 'Upload failed'}`);
+        }
       });
-      showNotification('success', `${results.length > 1 ? 'Images' : 'Media image'} uploaded successfully!`);
+
+      if (results.length > 0) {
+        setMediaFormData((prev) => {
+          const newPhotos = results.map((r) => ({
+            url: r.url,
+            name: r.name,
+            title: r.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
+            caption: '',
+          }));
+
+          return {
+            ...prev,
+            mediaUrl: prev.mediaUrl || results[0].url,
+            title: prev.title || results[0].name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
+            photos: prev.photos && prev.photos.length > 0 ? [...prev.photos, ...newPhotos] : newPhotos,
+          };
+        });
+      }
+
+      if (failures.length > 0 && results.length === 0) {
+        showNotification('error', 'Upload failed: ' + failures[0]);
+      } else if (failures.length > 0) {
+        showNotification('error', `${results.length} uploaded, ${failures.length} failed (${failures[0]})`);
+      } else if (results.length > 0) {
+        showNotification('success', `${results.length > 1 ? 'Images' : 'Media image'} uploaded successfully!`);
+      }
     } catch (err: any) {
       showNotification('error', 'Upload failed: ' + err.message);
     } finally {
+      input.value = '';
       setUploadingGalleryImage(false);
     }
   };
 
   const handleOutreachDocUpload = async (e: React.ChangeEvent<HTMLInputElement>, docIndex?: number) => {
-    const file = e.target.files?.[0];
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
 
     try {
       setUploadingOutreachDoc(true);
-      const uploadedUrl = await api.uploadFile(file);
+      const uploadedUrl = await api.uploadFile(file, 'vof_outreach');
 
       if (docIndex !== undefined && docIndex >= 0) {
         setOutreachFormData((prev) => {
@@ -1227,6 +1252,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     } catch (err: any) {
       showNotification('error', 'Upload failed: ' + err.message);
     } finally {
+      input.value = '';
       setUploadingOutreachDoc(false);
     }
   };

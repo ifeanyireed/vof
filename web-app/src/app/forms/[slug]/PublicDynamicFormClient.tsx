@@ -82,21 +82,9 @@ export default function PublicDynamicFormClient({
     }
 
     setUploadingFieldId(field.id);
-    const body = new FormData();
-    body.append('file', file);
 
     try {
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body,
-      });
-
-      if (!res.ok) {
-        throw new Error('Upload failed');
-      }
-
-      const data = await res.json();
-      const fileUrl = data.url || data.secure_url || '';
+      const fileUrl = await api.uploadFile(file, 'vof_forms');
 
       setUploadedFiles((prev) => [
         ...prev.filter((f) => f.fieldId !== field.id),
