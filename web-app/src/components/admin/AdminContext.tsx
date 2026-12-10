@@ -180,6 +180,24 @@ export interface AdminContextType {
   setPreviewingMedia: React.Dispatch<React.SetStateAction<GalleryMediaItem | null>>;
   uploadingGalleryImage: boolean;
   setUploadingGalleryImage: React.Dispatch<React.SetStateAction<boolean>>;
+  galleryUploadProgress: {
+    total: number;
+    completed: number;
+    currentFile: string;
+    percent: number;
+    failures: string[];
+  } | null;
+  setGalleryUploadProgress: React.Dispatch<
+    React.SetStateAction<{
+      total: number;
+      completed: number;
+      currentFile: string;
+      percent: number;
+      failures: string[];
+    } | null>
+  >;
+  mediaModalError: string | null;
+  setMediaModalError: React.Dispatch<React.SetStateAction<string | null>>;
   isSavingMedia: boolean;
   setIsSavingMedia: React.Dispatch<React.SetStateAction<boolean>>;
   mediaFormData: {
@@ -433,6 +451,14 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   const [editingMedia, setEditingMedia] = useState<GalleryMediaItem | null>(null);
   const [previewingMedia, setPreviewingMedia] = useState<GalleryMediaItem | null>(null);
   const [uploadingGalleryImage, setUploadingGalleryImage] = useState<boolean>(false);
+  const [galleryUploadProgress, setGalleryUploadProgress] = useState<{
+    total: number;
+    completed: number;
+    currentFile: string;
+    percent: number;
+    failures: string[];
+  } | null>(null);
+  const [mediaModalError, setMediaModalError] = useState<string | null>(null);
   const [isSavingMedia, setIsSavingMedia] = useState<boolean>(false);
   const [mediaFormData, setMediaFormData] = useState<{
     title: string;
@@ -633,10 +659,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [uploadingImage, setUploadingImage] = useState<boolean>(false);
+  const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showNotification = (type: 'success' | 'error', text: string) => {
     setMessage({ type, text });
-    setTimeout(() => setMessage(null), 4000);
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+    }
+    notificationTimerRef.current = setTimeout(() => {
+      setMessage(null);
+      notificationTimerRef.current = null;
+    }, type === 'error' ? 7000 : 4000);
   };
 
   const playStaffPing = () => {
@@ -1091,9 +1124,12 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
 
   const handleSaveMedia = async (e: React.FormEvent) => {
     e.preventDefault();
+    setMediaModalError(null);
     const effectiveMediaUrl = mediaFormData.mediaUrl.trim() || mediaFormData.photos?.[0]?.url || '';
     if (!mediaFormData.title.trim() || !effectiveMediaUrl) {
-      showNotification('error', 'Please provide a title and media URL/upload');
+      const msg = 'Please provide a title and media URL/upload';
+      setMediaModalError(msg);
+      showNotification('error', msg);
       return;
     }
     try {
@@ -1119,10 +1155,14 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         setGalleryMedia((prev) => [created, ...prev]);
         showNotification('success', 'New album added to gallery successfully!');
       }
+      setGalleryUploadProgress(null);
+      setMediaModalError(null);
       setIsMediaModalOpen(false);
       setEditingMedia(null);
     } catch (err: any) {
-      showNotification('error', 'Failed to save media: ' + (err.message || 'Unknown error'));
+      const errMsg = 'Failed to save media: ' + (err.message || 'Unknown error');
+      setMediaModalError(errMsg);
+      showNotification('error', errMsg);
     } finally {
       setIsSavingMedia(false);
     }
@@ -1168,50 +1208,87 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   const handleGalleryImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
     if (!input.files || input.files.length === 0) return;
+    const files = Array.from(input.files);
+
+    setUploadingGalleryImage(true);
+    setMediaModalError(null);
+    setGalleryUploadProgress({
+      total: files.length,
+      completed: 0,
+      currentFile: files[0].name,
+      percent: 0,
+      failures: [],
+    });
+
+    let uploadedCount = 0;
+    const failures: string[] = [];
+
     try {
-      setUploadingGalleryImage(true);
-      const files = Array.from(input.files);
-      const settled = await Promise.allSettled(
-        files.map((file) => api.uploadFile(file, 'vof_gallery').then((url) => ({ url, name: file.name })))
-      );
+      // Process sequentially so slow computers don't OOM compressing multiple images at once
+      // and slow internet connections don't saturate bandwidth across competing sockets.
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setGalleryUploadProgress({
+          total: files.length,
+          completed: i,
+          currentFile: file.name,
+          percent: 0,
+          failures: [...failures],
+        });
 
-      const results: { url: string; name: string }[] = [];
-      const failures: string[] = [];
-      settled.forEach((res, idx) => {
-        if (res.status === 'fulfilled') {
-          results.push(res.value);
-        } else {
-          failures.push(`${files[idx].name}: ${res.reason?.message || 'Upload failed'}`);
-        }
-      });
+        try {
+          const url = await api.uploadFile(file, 'vof_gallery', {
+            onProgress: (pct) => {
+              setGalleryUploadProgress((prev) =>
+                prev ? { ...prev, currentFile: file.name, percent: pct } : prev
+              );
+            },
+          });
 
-      if (results.length > 0) {
-        setMediaFormData((prev) => {
-          const newPhotos = results.map((r) => ({
-            url: r.url,
-            name: r.name,
-            title: r.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
+          uploadedCount++;
+          const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+          const newPhoto = {
+            url,
+            name: file.name,
+            title: cleanTitle,
             caption: '',
-          }));
-
-          return {
-            ...prev,
-            mediaUrl: prev.mediaUrl || results[0].url,
-            title: prev.title || results[0].name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
-            photos: prev.photos && prev.photos.length > 0 ? [...prev.photos, ...newPhotos] : newPhotos,
           };
+
+          setMediaFormData((prev) => ({
+            ...prev,
+            mediaUrl: prev.mediaUrl || url,
+            title: prev.title || cleanTitle,
+            photos: prev.photos && prev.photos.length > 0 ? [...prev.photos, newPhoto] : [newPhoto],
+          }));
+        } catch (fileErr: any) {
+          failures.push(`${file.name}: ${fileErr?.message || 'Upload failed'}`);
+        }
+
+        setGalleryUploadProgress({
+          total: files.length,
+          completed: i + 1,
+          currentFile: file.name,
+          percent: 100,
+          failures: [...failures],
         });
       }
 
-      if (failures.length > 0 && results.length === 0) {
-        showNotification('error', 'Upload failed: ' + failures[0]);
+      if (failures.length > 0 && uploadedCount === 0) {
+        const errMsg = 'Upload failed: ' + failures[0];
+        setMediaModalError(errMsg);
+        showNotification('error', errMsg);
       } else if (failures.length > 0) {
-        showNotification('error', `${results.length} uploaded, ${failures.length} failed (${failures[0]})`);
-      } else if (results.length > 0) {
-        showNotification('success', `${results.length > 1 ? 'Images' : 'Media image'} uploaded successfully!`);
+        const errMsg = `${uploadedCount} uploaded, ${failures.length} failed (${failures[0]})`;
+        setMediaModalError(errMsg);
+        showNotification('error', errMsg);
+      } else if (uploadedCount > 0) {
+        setGalleryUploadProgress(null);
+        showNotification('success', `${uploadedCount > 1 ? 'Images' : 'Media image'} uploaded successfully!`);
       }
     } catch (err: any) {
-      showNotification('error', 'Upload failed: ' + err.message);
+      const errMsg = 'Upload failed: ' + (err?.message || 'Unknown error');
+      setMediaModalError(errMsg);
+      showNotification('error', errMsg);
     } finally {
       input.value = '';
       setUploadingGalleryImage(false);
@@ -1790,6 +1867,10 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         setPreviewingMedia,
         uploadingGalleryImage,
         setUploadingGalleryImage,
+        galleryUploadProgress,
+        setGalleryUploadProgress,
+        mediaModalError,
+        setMediaModalError,
         isSavingMedia,
         setIsSavingMedia,
         mediaFormData,

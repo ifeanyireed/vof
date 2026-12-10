@@ -14,6 +14,98 @@ function getApiUrl(): string {
 
 const API_URL = getApiUrl();
 
+const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif|svg)$/i;
+const NON_CANVAS_IMAGE_REGEX = /\.(svg|gif)$/i;
+
+function isImageFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (mime.startsWith('image/')) return true;
+  return IMAGE_EXT_REGEX.test(file.name || '');
+}
+
+function isCompressibleRasterImage(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/svg+xml' || mime === 'image/gif') return false;
+  if (NON_CANVAS_IMAGE_REGEX.test(file.name || '')) return false;
+  return isImageFile(file);
+}
+
+async function parseApiError(res: Response, fallbackPrefix: string): Promise<string> {
+  const rawText = await res.text().catch(() => '');
+  let message = `${fallbackPrefix} (${res.status})`;
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed?.error) return String(parsed.error);
+  } catch {
+    if (res.status === 413) {
+      return 'Payload exceeds the 4.5MB upload limit. Please use smaller files or fewer inline attachments.';
+    }
+    if (res.status === 504) {
+      return 'Server timed out while processing the request on a slow connection. Please retry.';
+    }
+    if (rawText) {
+      return `${message}: ${rawText.slice(0, 180)}`;
+    }
+  }
+  return message;
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<Response> {
+  const { timeoutMs = 45000, signal, ...rest } = init;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+    } else {
+      signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+    }
+  }
+  try {
+    return await fetch(input, { ...rest, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function postFormWithProgress(
+  url: string,
+  formData: FormData,
+  timeoutMs: number,
+  onProgress?: (pct: number) => void
+): Promise<{ status: number; ok: boolean; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.timeout = timeoutMs;
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      resolve({
+        status: xhr.status,
+        ok: xhr.status >= 200 && xhr.status < 300,
+        bodyText: xhr.responseText || '',
+      });
+    };
+    xhr.onerror = () => reject(new Error('Network connection error during upload'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out due to slow connection'));
+    xhr.onabort = () => reject(new Error('Upload was aborted'));
+    xhr.send(formData);
+  });
+}
+
+const waitMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export interface DashboardStats {
   totalFundsRaisedNGN: number;
   totalFundsRaisedUSD: number;
@@ -729,21 +821,18 @@ export const api = {
   },
   async createGalleryMedia(data: Omit<GalleryMediaItem, 'id' | 'createdAt' | 'updatedAt'>): Promise<GalleryMediaItem> {
     if (typeof window !== 'undefined') {
-      const res = await fetch('/api/gallery', {
+      const bodyStr = JSON.stringify(data);
+      if (bodyStr.length > 4.2 * 1024 * 1024) {
+        throw new Error('Album payload is too large to save. Please re-upload any failed photos instead of saving inline images.');
+      }
+      const res = await fetchWithTimeout('/api/gallery', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: bodyStr,
+        timeoutMs: 60000,
       });
       if (!res.ok) {
-        const rawText = await res.text().catch(() => '');
-        let message = `Failed to create media asset (${res.status})`;
-        try {
-          const parsed = JSON.parse(rawText);
-          if (parsed?.error) message = parsed.error;
-        } catch {
-          if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
-        }
-        throw new Error(message);
+        throw new Error(await parseApiError(res, 'Failed to create media asset'));
       }
       return await res.json();
     }
@@ -755,21 +844,18 @@ export const api = {
   },
   async updateGalleryMedia(id: number | string, data: Partial<GalleryMediaItem>): Promise<GalleryMediaItem> {
     if (typeof window !== 'undefined') {
-      const res = await fetch(`/api/gallery/${id}`, {
+      const bodyStr = JSON.stringify(data);
+      if (bodyStr.length > 4.2 * 1024 * 1024) {
+        throw new Error('Album payload is too large to save. Please re-upload any failed photos instead of saving inline images.');
+      }
+      const res = await fetchWithTimeout(`/api/gallery/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: bodyStr,
+        timeoutMs: 60000,
       });
       if (!res.ok) {
-        const rawText = await res.text().catch(() => '');
-        let message = `Failed to update media asset (${res.status})`;
-        try {
-          const parsed = JSON.parse(rawText);
-          if (parsed?.error) message = parsed.error;
-        } catch {
-          if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
-        }
-        throw new Error(message);
+        throw new Error(await parseApiError(res, 'Failed to update media asset'));
       }
       return await res.json();
     }
@@ -864,41 +950,27 @@ export const api = {
   },
 
   async createOutreachReport(data: Partial<OutreachReportItem>): Promise<OutreachReportItem> {
-    const res = await fetch(`${getApiUrl()}/outreach-reports`, {
+    const res = await fetchWithTimeout(`${getApiUrl()}/outreach-reports`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
+      timeoutMs: 60000,
     });
     if (!res.ok) {
-      const rawText = await res.text().catch(() => '');
-      let message = `Failed to create outreach report (${res.status})`;
-      try {
-        const parsed = JSON.parse(rawText);
-        if (parsed?.error) message = parsed.error;
-      } catch {
-        if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
-      }
-      throw new Error(message);
+      throw new Error(await parseApiError(res, 'Failed to create outreach report'));
     }
     return await res.json();
   },
 
   async updateOutreachReport(id: string | number, data: Partial<OutreachReportItem>): Promise<OutreachReportItem> {
-    const res = await fetch(`${getApiUrl()}/outreach-reports/${id}`, {
+    const res = await fetchWithTimeout(`${getApiUrl()}/outreach-reports/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
+      timeoutMs: 60000,
     });
     if (!res.ok) {
-      const rawText = await res.text().catch(() => '');
-      let message = `Failed to update outreach report (${res.status})`;
-      try {
-        const parsed = JSON.parse(rawText);
-        if (parsed?.error) message = parsed.error;
-      } catch {
-        if (rawText) message = `${message}: ${rawText.slice(0, 180)}`;
-      }
-      throw new Error(message);
+      throw new Error(await parseApiError(res, 'Failed to update outreach report'));
     }
     return await res.json();
   },
@@ -1113,145 +1185,227 @@ export const api = {
     return data.setting;
   },
 
-  // Resilient File Upload (Cloudinary via Next.js proxy with client compression & safe Data URL fallback)
-  async uploadFile(file: File, folder: string = 'vof_uploads'): Promise<string> {
+  // Resilient File Upload (Direct signed Cloudinary with retries + progress, /api/upload fallback)
+  async uploadFile(
+    file: File,
+    folder: string = 'vof_uploads',
+    options?: { onProgress?: (pct: number) => void }
+  ): Promise<string> {
+    const onProgress = options?.onProgress;
     let uploadCandidate: File = file;
 
     const compressImage = (sourceFile: File, maxDim: number, quality: number): Promise<File> =>
       new Promise<File>((resolve) => {
-        const img = new window.Image();
+        let settled = false;
+        const finish = (result: File, objectUrl?: string) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(guardTimer);
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+          resolve(result);
+        };
+
         const objectUrl = URL.createObjectURL(sourceFile);
+        const guardTimer = setTimeout(() => finish(sourceFile, objectUrl), 20000);
+        const img = new window.Image();
+
         img.onload = () => {
-          URL.revokeObjectURL(objectUrl);
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            const ratio = Math.min(maxDim / width, maxDim / height);
-            width = Math.round(width * ratio);
-            height = Math.round(height * ratio);
+          try {
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              const ratio = Math.min(maxDim / width, maxDim / height);
+              width = Math.max(1, Math.round(width * ratio));
+              height = Math.max(1, Math.round(height * ratio));
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              finish(sourceFile, objectUrl);
+              return;
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+            const preserveAlpha = sourceFile.type === 'image/png' || sourceFile.type === 'image/webp';
+            const targetMime = preserveAlpha ? 'image/webp' : 'image/jpeg';
+            const targetExt = preserveAlpha ? '.webp' : '.jpg';
+            canvas.toBlob(
+              (blob) => {
+                if (!blob || blob.size >= sourceFile.size) {
+                  finish(sourceFile, objectUrl);
+                  return;
+                }
+                const cleanName = sourceFile.name.replace(/\.[^/.]+$/, '') + targetExt;
+                finish(new File([blob], cleanName, { type: blob.type || targetMime }), objectUrl);
+              },
+              targetMime,
+              quality
+            );
+          } catch {
+            finish(sourceFile, objectUrl);
           }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(sourceFile);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, width, height);
-          const preserveAlpha = sourceFile.type === 'image/png' || sourceFile.type === 'image/webp';
-          const targetMime = preserveAlpha ? 'image/webp' : 'image/jpeg';
-          const targetExt = preserveAlpha ? '.webp' : '.jpg';
-          canvas.toBlob(
-            (blob) => {
-              if (!blob || blob.size >= sourceFile.size) {
-                resolve(sourceFile);
-                return;
-              }
-              const cleanName = sourceFile.name.replace(/\.[^/.]+$/, '') + targetExt;
-              resolve(new File([blob], cleanName, { type: blob.type || targetMime }));
-            },
-            targetMime,
-            quality
-          );
         };
-        img.onerror = () => {
-          URL.revokeObjectURL(objectUrl);
-          resolve(sourceFile);
-        };
+        img.onerror = () => finish(sourceFile, objectUrl);
         img.src = objectUrl;
       });
 
-    // Auto-compress raster images (> 200KB) client-side so uploads are fast and stay under serverless body limits
-    if (
-      typeof window !== 'undefined' &&
-      file.type &&
-      file.type.startsWith('image/') &&
-      file.type !== 'image/svg+xml' &&
-      file.type !== 'image/gif' &&
-      file.size > 200 * 1024
-    ) {
+    // Auto-compress raster images (> 200KB) client-side so uploads stay fast on slow connections
+    if (typeof window !== 'undefined' && isCompressibleRasterImage(file) && file.size > 200 * 1024) {
       try {
-        uploadCandidate = await compressImage(file, 1800, 0.82);
-        if (uploadCandidate.size > 2.5 * 1024 * 1024) {
-          uploadCandidate = await compressImage(uploadCandidate, 1400, 0.72);
+        uploadCandidate = await compressImage(file, 1800, 0.80);
+        if (uploadCandidate.size > 1.6 * 1024 * 1024) {
+          uploadCandidate = await compressImage(uploadCandidate, 1400, 0.70);
         }
-        if (uploadCandidate.size > 3.8 * 1024 * 1024) {
-          uploadCandidate = await compressImage(uploadCandidate, 1200, 0.62);
+        if (uploadCandidate.size > 3.5 * 1024 * 1024) {
+          uploadCandidate = await compressImage(uploadCandidate, 1200, 0.60);
         }
       } catch {
         uploadCandidate = file;
       }
     }
 
-    // 1. Try direct-to-Cloudinary signed upload (bypasses serverless 4.5MB body limit for PDFs/large files)
+    // 1. Try direct-to-Cloudinary signed upload with retries + progress (bypasses 4.5MB serverless limits)
+    let directError: string | null = null;
     if (typeof window !== 'undefined') {
-      try {
-        const signRes = await fetch(`/api/upload?folder=${encodeURIComponent(folder)}`);
-        if (signRes.ok) {
-          const signData = await signRes.json();
-          if (signData?.configured && signData.cloudName && signData.apiKey && signData.signature) {
-            const isImage = (uploadCandidate.type || '').startsWith('image/');
-            const resourceType = isImage ? 'image' : 'raw';
-            const cldForm = new FormData();
-            cldForm.append('file', uploadCandidate);
-            cldForm.append('api_key', signData.apiKey);
-            cldForm.append('timestamp', String(signData.timestamp));
-            cldForm.append('folder', signData.folder || folder);
-            cldForm.append('signature', signData.signature);
+      const resourceType = isImageFile(uploadCandidate) ? 'image' : 'raw';
+      let cachedSignData: any = null;
 
-            const cldRes = await fetch(
-              `https://api.cloudinary.com/v1_1/${signData.cloudName}/${resourceType}/upload`,
-              { method: 'POST', body: cldForm }
-            );
-            if (cldRes.ok) {
-              const cldData = await cldRes.json();
-              if (cldData?.secure_url) return cldData.secure_url;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          if (!cachedSignData) {
+            const signRes = await fetchWithTimeout(`/api/upload?folder=${encodeURIComponent(folder)}`, {
+              timeoutMs: 15000,
+              cache: 'no-store',
+            });
+            if (!signRes.ok) {
+              throw new Error(`Signature request failed (${signRes.status})`);
+            }
+            cachedSignData = await signRes.json();
+          }
+
+          if (!cachedSignData?.configured || !cachedSignData.cloudName || !cachedSignData.apiKey || !cachedSignData.signature) {
+            break;
+          }
+
+          const cldForm = new FormData();
+          cldForm.append('file', uploadCandidate);
+          cldForm.append('api_key', cachedSignData.apiKey);
+          cldForm.append('timestamp', String(cachedSignData.timestamp));
+          cldForm.append('folder', cachedSignData.folder || folder);
+          cldForm.append('signature', cachedSignData.signature);
+
+          const cldRes = await postFormWithProgress(
+            `https://api.cloudinary.com/v1_1/${cachedSignData.cloudName}/${resourceType}/upload`,
+            cldForm,
+            90000,
+            onProgress
+          );
+
+          if (cldRes.ok) {
+            const cldData = JSON.parse(cldRes.bodyText || '{}');
+            if (cldData?.secure_url) {
+              onProgress?.(100);
+              return cldData.secure_url;
             }
           }
+
+          let cldMsg = `Cloudinary error (${cldRes.status})`;
+          try {
+            const parsed = JSON.parse(cldRes.bodyText || '{}');
+            if (parsed?.error?.message) cldMsg = parsed.error.message;
+          } catch {}
+          directError = cldMsg;
+
+          // Only retry 5xx or signature/timestamp issues; refresh signature on retry
+          if (cldRes.status >= 400 && cldRes.status < 500 && cldRes.status !== 408 && cldRes.status !== 429) {
+            break;
+          }
+          cachedSignData = null;
+        } catch (e: any) {
+          directError = e?.message || 'Direct Cloudinary upload failed';
+          cachedSignData = null;
         }
-      } catch (e) {
-        console.warn('Direct Cloudinary upload failed, falling back to /api/upload:', e);
+
+        if (attempt < 2) {
+          onProgress?.(0);
+          await waitMs(1000 * (attempt + 1));
+        }
       }
     }
 
-    const formData = new FormData();
-    formData.append('file', uploadCandidate);
-    formData.append('folder', folder);
-
-    // 2. Fallback to Next.js upload route /api/upload
+    // 2. Fallback to Next.js upload route /api/upload (only when under 4.4MB serverless limit)
     let serverError: string | null = null;
-    try {
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.url && !String(data.url).startsWith('blob:')) return data.url;
-      } else {
-        const rawText = await res.text().catch(() => '');
-        serverError = `Upload failed (${res.status})`;
-        try {
-          const parsed = JSON.parse(rawText);
-          if (parsed?.error) serverError = parsed.error;
-        } catch {
-          if (res.status === 413) {
-            serverError = 'File exceeds the 4.5MB upload limit. Please compress or use a smaller file.';
-          } else if (rawText) {
-            serverError = `${serverError}: ${rawText.slice(0, 160)}`;
+    if (uploadCandidate.size > 4.4 * 1024 * 1024) {
+      throw new Error(
+        directError
+          ? `${directError}. File (${(uploadCandidate.size / (1024 * 1024)).toFixed(1)}MB) is also too large for fallback upload.`
+          : 'File exceeds the 4.5MB fallback upload limit.'
+      );
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const formData = new FormData();
+      formData.append('file', uploadCandidate);
+      formData.append('folder', folder);
+
+      try {
+        if (typeof window !== 'undefined') {
+          const res = await postFormWithProgress('/api/upload', formData, 60000, onProgress);
+          if (res.ok) {
+            const data = JSON.parse(res.bodyText || '{}');
+            if (data.url && !String(data.url).startsWith('blob:')) {
+              onProgress?.(100);
+              return data.url;
+            }
+          } else {
+            let msg = `Upload failed (${res.status})`;
+            try {
+              const parsed = JSON.parse(res.bodyText || '{}');
+              if (parsed?.error) msg = parsed.error;
+            } catch {
+              if (res.status === 413) {
+                msg = 'File exceeds the 4.5MB upload limit. Please compress or use a smaller file.';
+              } else if (res.status === 504) {
+                msg = 'Upload timed out on the server due to slow connection. Please retry.';
+              } else if (res.bodyText) {
+                msg = `${msg}: ${res.bodyText.slice(0, 160)}`;
+              }
+            }
+            serverError = msg;
+            if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+              break;
+            }
+          }
+        } else {
+          const res = await fetchWithTimeout('/api/upload', {
+            method: 'POST',
+            body: formData,
+            timeoutMs: 60000,
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.url && !String(data.url).startsWith('blob:')) return data.url;
+          } else {
+            serverError = await parseApiError(res, 'Upload failed');
           }
         }
+      } catch (e: any) {
+        console.warn('Next.js /api/upload network error:', e);
+        serverError = e?.message || 'Upload network error';
       }
-    } catch (e: any) {
-      console.warn('Next.js /api/upload network error:', e);
+
+      if (attempt === 0) {
+        onProgress?.(0);
+        await waitMs(1200);
+      }
     }
 
-    // Only throw server rejections immediately instead of creating massive Data URLs that break form submission
-    if (serverError) {
-      throw new Error(serverError);
+    // Only throw server/direct rejections immediately instead of creating massive Data URLs that break form submission
+    if (serverError || directError) {
+      throw new Error(serverError || directError || 'Upload failed');
     }
 
-    // 2. Fallback only for small files when /api/upload is unreachable
+    // 3. Fallback only for small files when /api/upload is completely unreachable
     if (uploadCandidate.size > 900 * 1024) {
       throw new Error('Upload service unreachable and file is too large for inline fallback.');
     }

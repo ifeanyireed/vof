@@ -314,7 +314,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
       {/* Toast message */}
       {message && (
         <div
-          className={`fixed top-5 right-5 z-50 px-5 py-3.5 rounded-xl shadow-xl flex items-center gap-3 border text-sm font-medium transition-all ${
+          className={`fixed top-5 right-5 z-[80] px-5 py-3.5 rounded-xl shadow-xl flex items-center gap-3 border text-sm font-medium transition-all ${
             message.type === 'success'
               ? 'bg-[#0f2e10] text-emerald-100 border-emerald-500/40'
               : 'bg-red-900 text-red-100 border-red-500/40'

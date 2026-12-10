@@ -7,6 +7,7 @@ try {
 } catch {}
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const EXT_TO_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -116,7 +117,7 @@ export async function POST(req: NextRequest) {
         cldForm.append('signature', signature);
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 20000);
+        const timeoutId = setTimeout(() => controller.abort(), 45000);
 
         const cldRes = await fetch(
           `https://api.cloudinary.com/v1_1/${cld.cloudName}/${resourceType}/upload`,

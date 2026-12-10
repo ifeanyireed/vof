@@ -95,6 +95,10 @@ export default function AdminModals() {
     mediaFormData,
     setMediaFormData,
     uploadingGalleryImage,
+    galleryUploadProgress,
+    setGalleryUploadProgress,
+    mediaModalError,
+    setMediaModalError,
     handleGalleryImageUpload,
     isSavingMedia,
     handleSaveMedia,
@@ -139,6 +143,13 @@ export default function AdminModals() {
   useEffect(() => {
     setLightboxPhotoIdx(0);
   }, [previewingMedia]);
+
+  useEffect(() => {
+    if (isMediaModalOpen) {
+      setMediaModalError(null);
+      setGalleryUploadProgress(null);
+    }
+  }, [isMediaModalOpen, setMediaModalError, setGalleryUploadProgress]);
 
   useEffect(() => {
     if (isOutreachModalOpen) {
@@ -1362,6 +1373,8 @@ export default function AdminModals() {
                 onClick={() => {
                   setIsMediaModalOpen(false);
                   setEditingMedia(null);
+                  setMediaModalError(null);
+                  setGalleryUploadProgress(null);
                 }}
                 className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer"
               >
@@ -1370,6 +1383,51 @@ export default function AdminModals() {
             </div>
 
             <form onSubmit={handleSaveMedia} className="space-y-4 text-xs">
+              {mediaModalError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-xs">{mediaModalError}</p>
+                    {galleryUploadProgress?.failures && galleryUploadProgress.failures.length > 1 && (
+                      <ul className="list-disc pl-4 text-[11px] text-red-600">
+                        {galleryUploadProgress.failures.slice(0, 5).map((fail, fIdx) => (
+                          <li key={fIdx}>{fail}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMediaModalError(null)}
+                    className="p-0.5 rounded hover:bg-red-100 text-red-500 shrink-0 cursor-pointer"
+                    title="Dismiss error"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {uploadingGalleryImage && galleryUploadProgress && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900">
+                    <span className="truncate pr-2">
+                      Uploading {Math.min(galleryUploadProgress.completed + 1, galleryUploadProgress.total)} of {galleryUploadProgress.total}: {galleryUploadProgress.currentFile}
+                    </span>
+                    <span className="shrink-0">{galleryUploadProgress.percent}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-emerald-200 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#558b1a] transition-all duration-200"
+                      style={{
+                        width: `${Math.round(
+                          ((galleryUploadProgress.completed + galleryUploadProgress.percent / 100) /
+                            Math.max(1, galleryUploadProgress.total)) *
+                            100
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
               {/* Media File Upload or Direct URL */}
               <div>
                 <label className="font-bold text-gray-700 block mb-1.5 uppercase tracking-wide text-[11px]">
@@ -1649,6 +1707,8 @@ export default function AdminModals() {
                   onClick={() => {
                     setIsMediaModalOpen(false);
                     setEditingMedia(null);
+                    setMediaModalError(null);
+                    setGalleryUploadProgress(null);
                   }}
                   className="px-4 py-2 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 font-semibold cursor-pointer"
                 >

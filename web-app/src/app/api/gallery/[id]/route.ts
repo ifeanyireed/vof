@@ -3,6 +3,7 @@ import { sql } from '@/lib/db';
 import { GalleryMediaItem } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function mapGalleryRow(row: any): GalleryMediaItem {
   let photos = [];
